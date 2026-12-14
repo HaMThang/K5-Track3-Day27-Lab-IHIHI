@@ -34,8 +34,16 @@ def execute_action(page: Any, snapshot: Snapshot, action: Action) -> ExecuteResu
     """
     act_type = action.get("type")
     if act_type == "navigate":
-        page.goto(str(action.get("url", "")), wait_until="load")
+        try:
+            page.goto(str(action.get("url", "")), wait_until="load")
+        except Exception as exc:
+            return {"ok": False, "error_code": "EXEC_ERROR", "need_reobserve": True,
+                    "detail": (str(exc).splitlines() or ["Không thể điều hướng"])[0][:160]}
         return {"ok": True, "error_code": "OK", "need_reobserve": True, "detail": "đã điều hướng"}
+
+    if act_type not in ("click_ref", "fill_ref", "select_ref", "check_ref"):
+        return {"ok": False, "error_code": "EXEC_ERROR", "need_reobserve": True,
+                "detail": "Loại thao tác trình duyệt không được hỗ trợ"}
 
     ref = str(action.get("ref") or "")
     item = _find_ref(snapshot, ref)
@@ -51,11 +59,15 @@ def execute_action(page: Any, snapshot: Snapshot, action: Action) -> ExecuteResu
         item = candidates[0]
         ref = str(item["ref"])
 
-    st = ref_state(page, ref)
+    try:
+        st = ref_state(page, ref)
+        el = ref_handle(page, ref) if st.get("connected") and st.get("fingerprint") == item.get("fingerprint") else None
+    except Exception as exc:
+        return {"ok": False, "error_code": "EXEC_ERROR", "need_reobserve": True,
+                "detail": (str(exc).splitlines() or ["Không thể kiểm tra ref"])[0][:160]}
     if not st.get("connected") or st.get("fingerprint") != item.get("fingerprint"):
         return {"ok": False, "error_code": "STALE_REF", "need_reobserve": True, "detail": "Ref đã thay đổi hoặc không còn trên trang"}
 
-    el = ref_handle(page, ref)
     if el is None:
         return {
             "ok": False,
@@ -77,7 +89,7 @@ def execute_action(page: Any, snapshot: Snapshot, action: Action) -> ExecuteResu
             "ok": False,
             "error_code": "EXEC_ERROR",
             "need_reobserve": True,
-            "detail": str(e).splitlines()[0][:160],
+            "detail": (str(e).splitlines() or ["Không thể thực thi thao tác"])[0][:160],
         }
     return {"ok": True, "error_code": "OK", "need_reobserve": act_type in ("select_ref", "click_ref"), "detail": "đã thực thi"}
 
