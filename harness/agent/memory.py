@@ -11,6 +11,7 @@ from harness.runtime.types import Snapshot
 # Khay ví: nhãn và giá trị có thể cách nhau bởi xuống dòng (<dt>/<dd>).
 _RECV_RE = re.compile(r"(?i:tài khoản nhận).{0,60}?\b(TK-[A-Z0-9]+(?:-[A-Z0-9]+)*?)(?=Copy\b|[^A-Za-z0-9-]|$)", re.S)
 _AMT_RE = re.compile(r"mức cọc.{0,40}?(\d{1,3}(?:[.,\s]\d{3})+|\d{4,})", re.I | re.S)
+_DRAWER_RE = re.compile(r"ngăn\s+kệ\s+số\s*:\s*[0-9]\b", re.I)
 _STAMP_RE = re.compile(r"\bLC-\d+\b")
 _LOCKED_RE = re.compile(r"đang khóa|chưa mở")
 _UNLOCKED_RE = re.compile(r"đã mở|mở khóa thành công")
@@ -202,7 +203,20 @@ def update_memory(
     low = _low(text + "\n" + status_text)
 
     if not is_form_page:
+        close_regions = [str(r.get("region") or "").casefold() for r in refs
+                         if isinstance(r, Mapping) and str(r.get("name") or "").casefold().startswith("cất lại:")]
+        for region in close_regions:
+            key = ("artifact_profile_clue" if "hồ sơ" in region else
+                   "conservation_rules_clue" if "quy chế" in region else "")
+            if key and text.strip():
+                _put_verified(memory, key, text.strip(), durability="durable", channel="dom_text",
+                              step=step, exact_text=text.strip())
         # 3.1 — Khay ví → dữ kiện bền, exact_text là chuỗi nguyên văn trên trang.
+        m = _DRAWER_RE.search(text)
+        if m:
+            # Giữ nguyên cả nhãn và số để không biến chữ số đơn lẻ thành giá trị cọc đã xác thực.
+            _put_verified(memory, "drawer_clue", m.group(0), durability="durable",
+                          channel="dom_text", step=step, exact_text=m.group(0))
         m = _RECV_RE.search(text)
         if m:
             _put_verified(memory, "wallet_receiver", m.group(1), durability="durable",
