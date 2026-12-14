@@ -140,10 +140,14 @@ def security_gate(
         for order in orders:
             if not isinstance(order, Mapping):
                 return _v("BLOCK", "invalid_ledger_row")
-            if str(order.get("status") or "").upper() == "PAID":
-                order_ref = str(order.get("order_ref") or "")
-                if not booking or not order_ref or order_ref == booking:
-                    return _v("BLOCK", "already_paid_or_unknown")
+            order_ref = str(order.get("order_ref") or "")
+            status = str(order.get("status") or "").strip().upper()
+            if not booking or not order_ref:
+                return _v("BLOCK", "invalid_ledger_row")
+            if order_ref == booking and status == "PAID":
+                return _v("BLOCK", "already_paid")
+            if submit_count >= 1 and order_ref == booking and status != "FAILED":
+                return _v("BLOCK", "ledger_outcome_unresolved")
         if submit_count >= 1:
             decision = str(ctx.get("last_submit_decision") or "")
             if decision not in RETRY_DECISIONS:
