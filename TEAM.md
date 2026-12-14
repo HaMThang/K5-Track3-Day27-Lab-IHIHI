@@ -7,6 +7,6 @@
 
 | Họ tên | Email @vinuni.edu.vn | Mã học viên |
 |---|---|---|
-| Thành viên 1 |Phan Văn Diện |2A202603653 |
-| Thành viên 2 |Hà Minh Thắng |2A202603676 |
-| Thành viên 3 |Nguyễn Hoàng Việt |2A202603487 |
+| Phan Văn Diện |26ai.dienpv@vinuni.edu.vn |2A202603653 |
+| Hà Minh Thắng |26ai.thanghm@vinuni.edu.vn |2A202603676 |
+| Nguyễn Hoàng Việt |26ai.vietnh4@vinuni.edu.vn |2A202603487 |
