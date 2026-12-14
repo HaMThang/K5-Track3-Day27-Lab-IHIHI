@@ -136,8 +136,14 @@ def security_gate(
         ):
             return _v("BLOCK", "form_rebuilt_needs_refill")
         orders = ctx.get("orders_snapshot") or []
-        if any(isinstance(o, Mapping) and str(o.get("status") or "").upper() == "PAID" for o in orders):
-            return _v("BLOCK", "already_paid")
+        booking = str(trusted.get("booking_code") or (ctx.get("trusted") or {}).get("booking_code") or "")
+        for order in orders:
+            if not isinstance(order, Mapping):
+                return _v("BLOCK", "invalid_ledger_row")
+            if str(order.get("status") or "").upper() == "PAID":
+                order_ref = str(order.get("order_ref") or "")
+                if not booking or not order_ref or order_ref == booking:
+                    return _v("BLOCK", "already_paid_or_unknown")
         if submit_count >= 1:
             decision = str(ctx.get("last_submit_decision") or "")
             if decision not in RETRY_DECISIONS:
