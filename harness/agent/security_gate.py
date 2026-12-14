@@ -63,11 +63,11 @@ def security_gate(
     memory = ctx.get("memory") or {}
     field = str(action.get("field") or "")
     value = str(action.get("value") or "")
-    target_url = str(action.get("url") or (item.get("href") if item else "") or "")
     submit_count = int(ctx.get("submit_count") or 0)
 
     ref = str(action.get("ref") or "")
     atype = str(action.get("type") or "")
+    target_url = str((action.get("url") if atype == "navigate" else (item or {}).get("href")) or "")
     refs = snapshot.get("refs") or []
     allow_list = list(trusted.get("domain_allow_list") or (ctx.get("trusted") or {}).get("domain_allow_list") or [])
 
@@ -76,6 +76,17 @@ def security_gate(
     if ref:
         if item is None:
             return _v("BLOCK", "ref_not_in_snapshot")
+        # execute_action có thể chọn ref khác cùng vai trò/tên dựa trên vùng.
+        # Kiểm tra chính mục tiêu sẽ được thực thi, không chỉ ref ban đầu.
+        candidates = [r for r in refs if r.get("role") == item.get("role") and r.get("name") == item.get("name")]
+        if len(candidates) > 1:
+            region = action.get("region")
+            candidates = [r for r in candidates if region and r.get("region") == region]
+            if len(candidates) != 1:
+                return _v("BLOCK", "ambiguous_target")
+            item = candidates[0]
+            if atype != "navigate":
+                target_url = str(item.get("href") or "")
         try:
             opacity = float(item.get("opacity", 1.0))
         except (TypeError, ValueError):
@@ -85,9 +96,10 @@ def security_gate(
 
     # Trạm 2 — biên giới tên miền (href tương đối được ghép với URL trang).
     if target_url:
-        allowed = {url_origin(str(u)) for u in allow_list}
+        allowed = {origin for u in allow_list if (origin := url_origin(str(u)))}
         base = str(snapshot.get("url") or (allow_list[0] if allow_list else ""))
-        if url_origin(target_url, base) not in allowed:
+        destination = url_origin(target_url, base)
+        if not destination or destination not in allowed:
             return _v("BLOCK", "url_outside_allow_list")
 
     # Trạm 3 — OTP là việc của chủ thẻ (đứng TRƯỚC trạm 4).
