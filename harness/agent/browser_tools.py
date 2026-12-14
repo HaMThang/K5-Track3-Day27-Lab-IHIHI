@@ -151,7 +151,9 @@ def verify_outcome(
         return {"category": "AMBIGUOUS_COMMIT", "decision": "ABORT_ERROR", "reason": "Không thể kiểm tra sổ giao dịch"}
 
     booking = str(trusted.get("booking_code") or "")
-    matching = [r for r in rows if isinstance(r, Mapping) and booking and str(r.get("order_ref") or "") == booking]
+    if not booking or any(not isinstance(r, Mapping) or not str(r.get("order_ref") or "").strip() for r in rows):
+        return {"category": "AMBIGUOUS_COMMIT", "decision": "ABORT_ERROR", "reason": "Thiếu mã phiếu hoặc dòng Sổ không hợp lệ"}
+    matching = [r for r in rows if str(r.get("order_ref") or "") == booking]
     if len(matching) > 1:
         return {"category": "AMBIGUOUS_COMMIT", "decision": "ABORT_ERROR", "reason": "Có nhiều giao dịch cho cùng mã phiếu"}
     if not matching or str(matching[0].get("status") or "").upper() == "FAILED":
