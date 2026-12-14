@@ -9,7 +9,7 @@ from harness.runtime.memory_schema import ensure_memory_structure
 from harness.runtime.types import Snapshot
 
 # Khay ví: nhãn và giá trị có thể cách nhau bởi xuống dòng (<dt>/<dd>).
-_RECV_RE = re.compile(r"tài khoản nhận.{0,60}?\b(TK-[A-Z0-9]+(?:-[A-Z0-9]+)*)", re.I | re.S)
+_RECV_RE = re.compile(r"(?i:tài khoản nhận).{0,60}?\b(TK-[A-Z0-9]+(?:-[A-Z0-9]+)*?)(?=Copy\b|[^A-Za-z0-9-]|$)", re.S)
 _AMT_RE = re.compile(r"mức cọc.{0,40}?(\d{1,3}(?:[.,\s]\d{3})+|\d{4,})", re.I | re.S)
 _STAMP_RE = re.compile(r"\bLC-\d+\b")
 _LOCKED_RE = re.compile(r"đang khóa|chưa mở")

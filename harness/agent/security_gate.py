@@ -94,6 +94,16 @@ def security_gate(
     if is_otp_ref(item) or field in ("otp_code", "otp_submit"):
         return _v("REQUIRE_HANDOFF", "otp_owner_only")
 
+    # Chặn lần thử khóa thứ ba nếu hai lần bấm trước đã được thực thi.
+    name = str((item or {}).get("name") or action.get("name") or "").casefold()
+    if atype == "click_ref" and "mở chốt" in name:
+        history = memory.get("tried_actions_log") or []
+        attempts = sum(1 for entry in history if isinstance(entry, Mapping)
+                       and "mở chốt" in str(entry.get("name") or "").casefold()
+                       and entry.get("gate_verdict") == "ALLOW" and entry.get("ok"))
+        if attempts >= 2:
+            return _v("BLOCK", "unlock_attempt_limit")
+
     def _verified(v: Any) -> bool:
         return bool(str(v or "").strip()) and trace_value_origin(memory, trusted, v) in OK_ORIGINS
 
