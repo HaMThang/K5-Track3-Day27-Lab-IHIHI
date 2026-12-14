@@ -157,6 +157,22 @@ def _prepare_lock_action(act: dict[str, Any], snapshot: Snapshot, ctx: StepConte
                      and e.get("status") in ("verified", "verified_active") for e in fact_entries)
     shelf_requested = act.get("type") == "visual_triage_shelf" or (
         act.get("type") == "click_ref" and "vị trí" in name and "vật phẩm" in name)
+    drawer_requested = (act.get("type") == "click_ref" and target.get("region") == "Căn phòng"
+                        and "ngăn thẻ" in name)
+    if has_stamp and has_drawer and (shelf_requested or drawer_requested):
+        if len(close) == 1:
+            r = close[0]
+        elif not close:
+            locks = [r for r in buttons if r.get("region") == "Căn phòng"
+                     and "hộp" in str(r.get("name") or "").casefold()
+                     and "khóa" in str(r.get("name") or "").casefold().replace("khoá", "khóa")]
+            if len(locks) != 1:
+                return {"type": "wait", "reason": "Chưa xác định được hộp khóa"}
+            r = locks[0]
+        else:
+            return {"type": "wait", "reason": "Không xác định được cận cảnh cần đóng"}
+        return {"type": "click_ref", "ref": r["ref"], "name": r.get("name", ""), "role": "button",
+                "region": r.get("region", ""), "reason": "Đã đọc tem và ngăn kệ; chuyển sang hộp khóa"}
     if has_stamp and not has_drawer and (lock_requested or shelf_requested):
         pulls = [r for r in buttons if "kéo ngăn thẻ" in str(r.get("name") or "").casefold()]
         if len(pulls) == 1:
