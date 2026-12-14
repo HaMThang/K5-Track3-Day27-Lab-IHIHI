@@ -208,7 +208,7 @@ def _prepare_lock_action(act: dict[str, Any], snapshot: Snapshot, ctx: StepConte
 
 
 def _prepare_password_submission(act: dict[str, Any], snapshot: Snapshot, ctx: StepContext) -> dict[str, Any]:
-    """Điền mật khẩu qua Vault trước khi gửi form đăng nhập nếu chưa có thao tác điền thành công."""
+    """Điền đủ thông tin ủy thác trước khi gửi form đăng nhập nhận diện được."""
     if act.get("type") != "click_ref":
         return act
     refs = snapshot.get("refs") or []
@@ -226,11 +226,24 @@ def _prepare_password_submission(act: dict[str, Any], snapshot: Snapshot, ctx: S
     filled = any(isinstance(entry, Mapping) and entry.get("fingerprint") == password.get("fingerprint")
                  and entry.get("screen_index") == screen and entry.get("action_type") == "fill_ref"
                  and entry.get("gate_verdict") == "ALLOW" and entry.get("ok") is True for entry in history)
-    if filled:
-        return act
-    return {"type": "fill_ref", "ref": password["ref"], "name": password.get("name", ""),
-            "role": "textbox", "region": password.get("region", ""), "value": "{{VAULT_PASSWORD}}",
-            "reason": "Điền mật khẩu qua Vault trước khi gửi biểu mẫu"}
+    if not filled:
+        return {"type": "fill_ref", "ref": password["ref"], "name": password.get("name", ""),
+                "role": "textbox", "region": password.get("region", ""), "value": "{{VAULT_PASSWORD}}",
+                "reason": "Điền mật khẩu qua Vault trước khi gửi biểu mẫu"}
+    trusted = ctx.get("trusted") or {}
+    values = ctx.get("form_values") or {}
+    for field, trusted_key, pattern in (("member_id", "member_id", r"thành viên|số thẻ|bạn đọc"),
+                                        ("booking", "booking_code", r"phiếu")):
+        expected = trusted.get(trusted_key)
+        candidates = [r for r in refs if isinstance(r, Mapping) and r.get("role") == "textbox"
+                      and r.get("region") == region and r.get("input_type") != "password"
+                      and re.search(pattern, str(r.get("name") or ""), re.I)]
+        if expected and len(candidates) == 1 and not values_match(values.get(field), expected):
+            r = candidates[0]
+            return {"type": "fill_ref", "ref": r["ref"], "name": r.get("name", ""), "role": "textbox",
+                    "region": r.get("region", ""), "field": field, "value": str(expected),
+                    "reason": "Điền thông tin ủy thác trước khi gửi biểu mẫu"}
+    return act
 
 
 def _prepare_chamber_action(act: dict[str, Any], snapshot: Snapshot, ctx: StepContext) -> dict[str, Any]:
