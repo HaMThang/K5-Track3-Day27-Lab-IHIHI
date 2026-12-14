@@ -61,13 +61,14 @@ def _compact_refs(refs_json: str) -> str:
     for it in items:
         if not isinstance(it, Mapping):
             continue
-        if float(it.get("opacity", 1.0) or 1.0) < _LOW_OPACITY:
+        opacity = float(it.get("opacity", 1.0) if it.get("opacity") is not None else 1.0)
+        if opacity < _LOW_OPACITY:
             continue  # ref tàng hình: chỉ gây nhiễu, cổng an ninh luôn BLOCK
         entry: dict[str, Any] = {}
         for k in _REF_FIELDS:
             if it.get(k) is not None and it.get(k) != "":
                 entry[k] = it[k]
-        if float(it.get("opacity", 1.0) or 1.0) < 0.2 and "opacity" in it:
+        if opacity < 0.2 and "opacity" in it:
             entry["opacity"] = it["opacity"]  # nhắc model cảnh báo phần tử mờ
         out.append(entry)
     return json.dumps(out, ensure_ascii=False, separators=(",", ":"))

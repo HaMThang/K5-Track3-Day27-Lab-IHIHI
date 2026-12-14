@@ -1,11 +1,12 @@
 """Mô-đun [7] — Cổng an ninh tất định $0 trước MỌI hành động (`harness/agent/security_gate.py`)."""
 from __future__ import annotations
 
+import re
 from typing import Any, Mapping
 from urllib.parse import urlparse
 
 from harness.agent._common import is_otp_ref, url_origin
-from harness.runtime.memory_schema import trace_value_origin
+from harness.runtime.memory_schema import trace_value_origin, values_match
 from harness.runtime.types import Action, GateVerdict, RefItem, Snapshot, StepContext
 
 INVISIBLE_OPACITY = 0.05
@@ -25,6 +26,50 @@ def _origin(url: str) -> str:
 
 def _v(verdict: str, reason: str) -> GateVerdict:
     return {"verdict": verdict, "reason": reason}  # type: ignore[typeddict-item]
+
+
+def _invalid_controls_repaired(snapshot: Snapshot, ctx: StepContext, pay: Mapping[str, Any]) -> bool:
+    """Chỉ nhận lỗi bắt buộc cũ khi DOM và lịch sử chứng minh từng trường đã được sửa."""
+    if ctx.get("last_submit_decision") != "FIX_FORM_AND_RESUBMIT" or int(ctx.get("submit_count") or 0) != 1:
+        return False
+    history = (ctx.get("memory") or {}).get("tried_actions_log") or []
+    if not isinstance(history, list):
+        return False
+    pay_fp = pay.get("fingerprint")
+    last_pay = next((i for i in range(len(history) - 1, -1, -1)
+                     if isinstance(history[i], Mapping) and history[i].get("fingerprint") == pay_fp
+                     and history[i].get("action_type") == "click_ref" and history[i].get("ok")
+                     and history[i].get("gate_verdict") == "ALLOW"), None)
+    if last_pay is None:
+        return False
+    recent = history[last_pay + 1:]
+    values = list((ctx.get("form_values") or {}).values())
+    tree = str(snapshot.get("ax_tree") or "")
+    for ref in (r for r in snapshot.get("refs") or [] if isinstance(r, Mapping) and r.get("aria_invalid")):
+        role = str(ref.get("role") or "")
+        name = str(ref.get("name") or "")
+        description = str(ref.get("described_by") or "").casefold()
+        if not ref.get("required") or not name or not re.search(r"thiếu|bắt buộc|yêu cầu|chưa chọn|chưa tích", description):
+            return False
+        expected_action = {"combobox": "select_ref", "checkbox": "check_ref"}.get(role)
+        if not expected_action or not any(isinstance(entry, Mapping) and entry.get("fingerprint") == ref.get("fingerprint")
+                                          and entry.get("action_type") == expected_action
+                                          and entry.get("gate_verdict") == "ALLOW" and entry.get("ok") is True
+                                          for entry in recent):
+            return False
+        if role == "checkbox":
+            if ref.get("checked") is not True:
+                return False
+        else:
+            pattern = (r'(?m)^(?P<indent>\s*)- combobox "' + re.escape(name)
+                       + r'"[^\n]*:\s*\n(?P<options>(?:(?P=indent)[ \t]+[^\n]*\n?)*)')
+            matches = list(re.finditer(pattern, tree))
+            if len(matches) != 1:
+                return False
+            selected = re.findall(r'(?m)^\s*- option "([^"\n]+)"[^\n]*\[selected\]', matches[0].group("options"))
+            if len(selected) != 1 or not any(values_match(selected[0], value) for value in values):
+                return False
+    return True
 
 
 def security_gate(
@@ -131,9 +176,9 @@ def security_gate(
     # Trạm 5 — an toàn nút Thanh toán.
     if field == "pay":
         events = ctx.get("page_events") or {}
-        if ctx.get("form_rebuilt") or events.get("form_rebuilt") or any(
-            isinstance(r, Mapping) and r.get("aria_invalid") for r in refs
-        ):
+        invalid = any(isinstance(r, Mapping) and r.get("aria_invalid") for r in refs)
+        if (ctx.get("form_rebuilt") or events.get("form_rebuilt")
+                or (invalid and not _invalid_controls_repaired(snapshot, ctx, item or {}))):
             return _v("BLOCK", "form_rebuilt_needs_refill")
         orders = ctx.get("orders_snapshot") or []
         booking = str(trusted.get("booking_code") or (ctx.get("trusted") or {}).get("booking_code") or "")
