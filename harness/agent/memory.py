@@ -49,13 +49,17 @@ def _put_unverified(
     """Ghi một quan sát/ứng viên CHƯA qua xác nhận vào ngăn `unverified_hypotheses`."""
     ensure_memory_structure(memory)
     uh = memory["unverified_hypotheses"]
-    uh[:] = [x for x in uh if not (isinstance(x, dict) and x.get("key") == key)]
-    uh.append({
+    entry = {
         "key": key,
         "value": value,
         "status": "unverified",
         "evidence": {"channel": channel, "exact_text": exact_text or value, "step": step},
-    })
+    }
+    if isinstance(uh, dict):
+        uh[key] = entry
+    else:
+        uh[:] = [x for x in uh if not (isinstance(x, dict) and x.get("key") == key)]
+        uh.append(entry)
 
 
 def _put_verified(
@@ -74,13 +78,19 @@ def _put_verified(
     ev: dict[str, Any] = {"channel": channel, "step": step}
     if exact_text:
         ev["exact_text"] = exact_text
-    memory["verified_facts"][key] = {
+    entry = {
         "key": key,
         "value": value,
         "durability": durability,
         "status": status,
         "evidence": ev,
     }
+    facts = memory["verified_facts"]
+    if isinstance(facts, dict):
+        facts[key] = entry
+    else:
+        facts[:] = [x for x in facts if not (isinstance(x, dict) and x.get("key") == key)]
+        facts.append(entry)
 
 
 def update_memory(
@@ -150,6 +160,10 @@ def update_memory(
             uh = memory.get("unverified_hypotheses")
             if isinstance(uh, list):
                 uh[:] = [x for x in uh if not (isinstance(x, dict) and x.get("value") == stamp)]
+            elif isinstance(uh, dict):
+                for key, entry in list(uh.items()):
+                    if isinstance(entry, dict) and entry.get("value") == stamp:
+                        del uh[key]
         else:
             for stamp in in_text:
                 _put_unverified(memory, f"stamp_seen_{stamp}", stamp, step=step, exact_text=stamp)
