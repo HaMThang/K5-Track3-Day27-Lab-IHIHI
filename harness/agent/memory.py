@@ -4,8 +4,20 @@ from __future__ import annotations
 import re
 from typing import Any, Mapping
 
+from harness.agent._common import has_form_controls, norm_amount, step_of
 from harness.runtime.memory_schema import ensure_memory_structure
 from harness.runtime.types import Snapshot
+
+# Khay ví: nhãn và giá trị có thể cách nhau bởi xuống dòng (<dt>/<dd>).
+_RECV_RE = re.compile(r"(?i:tài khoản nhận).{0,60}?\b(TK-[A-Z0-9]+(?:-[A-Z0-9]+)*?)(?=Copy\b|[^A-Za-z0-9-]|$)", re.S)
+_AMT_RE = re.compile(r"mức cọc.{0,40}?(\d{1,3}(?:[.,\s]\d{3})+|\d{4,})", re.I | re.S)
+_STAMP_RE = re.compile(r"\bLC-\d+\b")
+_LOCKED_RE = re.compile(r"đang khóa|chưa mở")
+_UNLOCKED_RE = re.compile(r"đã mở|mở khóa thành công")
+
+
+def _low(s: str) -> str:
+    return s.casefold().replace("khoá", "khóa")
 
 
 def _read_page_events(memory: Mapping[str, Any], ctx: Mapping[str, Any] | None = None) -> dict[str, bool]:
@@ -37,13 +49,17 @@ def _put_unverified(
     """Ghi một quan sát/ứng viên CHƯA qua xác nhận vào ngăn `unverified_hypotheses`."""
     ensure_memory_structure(memory)
     uh = memory["unverified_hypotheses"]
-    uh[:] = [x for x in uh if not (isinstance(x, dict) and x.get("key") == key)]
-    uh.append({
+    entry = {
         "key": key,
         "value": value,
         "status": "unverified",
         "evidence": {"channel": channel, "exact_text": exact_text or value, "step": step},
-    })
+    }
+    if isinstance(uh, dict):
+        uh[key] = entry
+    else:
+        uh[:] = [x for x in uh if not (isinstance(x, dict) and x.get("key") == key)]
+        uh.append(entry)
 
 
 def _put_verified(
@@ -62,13 +78,19 @@ def _put_verified(
     ev: dict[str, Any] = {"channel": channel, "step": step}
     if exact_text:
         ev["exact_text"] = exact_text
-    memory["verified_facts"][key] = {
+    entry = {
         "key": key,
         "value": value,
         "durability": durability,
         "status": status,
         "evidence": ev,
     }
+    facts = memory["verified_facts"]
+    if isinstance(facts, dict):
+        facts[key] = entry
+    else:
+        facts[:] = [x for x in facts if not (isinstance(x, dict) and x.get("key") == key)]
+        facts.append(entry)
 
 
 def update_memory(
@@ -104,19 +126,55 @@ def update_memory(
     refs = snapshot.get("refs") or []
     alerts = list(snapshot.get("alerts") or [])
     statuses = list(snapshot.get("statuses") or [])
-    step = int((ctx or {}).get("step_index") or 0)
+    step = step_of(snapshot, ctx)
     events = _read_page_events(memory, ctx)
+    # Trang có ô nhập/chọn (Quầy thu ngân) KHÔNG phải nguồn dữ kiện: option của <select> chứa cả mã tem mồi.
+    is_form_page = has_form_controls(refs)
+    status_text = "\n".join(str(s) for s in statuses)
+    low = _low(text + "\n" + status_text)
 
-    # [Bước TODO 3.1] — Trích dữ kiện bền (`durability="durable"`, `channel="dom_text"`) từ Khay ví
-    # (tài khoản nhận cọc `TK-...`, mức cọc quy định) & Ngăn thẻ đồng (chữ số ngăn kệ).
-    # Lưu ý: nếu test khởi đầu từ giữa chừng có nạp sẵn `memory["selected_stamp"]`, hãy bảo toàn nó.
+    if not is_form_page:
+        # 3.1 — Khay ví → dữ kiện bền, exact_text là chuỗi nguyên văn trên trang.
+        m = _RECV_RE.search(text)
+        if m:
+            _put_verified(memory, "wallet_receiver", m.group(1), durability="durable",
+                          channel="dom_text", step=step, exact_text=m.group(1))
+        m = _AMT_RE.search(text)
+        if m and norm_amount(m.group(1)):
+            _put_verified(memory, "deposit_amount", norm_amount(m.group(1)), durability="durable",
+                          channel="dom_text", step=step, exact_text=m.group(1))
 
-    # [Bước TODO 3.2] — Nhóm phép thử A: Khi mở cận cảnh sách thấy mã tem `LC-xx` mà Hộp khóa đồng
-    # CHƯA mở -> chỉ gọi `_put_unverified(...)`; CHỈ thăng cấp bằng `_put_verified(..., durability="durable")`
-    # khi DOM xác nhận đã mở khóa thành công (hoặc có bằng chứng cầm ấn bản đã mở khóa).
+        # 3.2 — Mã tem: thăng cấp CHỈ khi bằng chứng mở khóa và mã tem nằm cùng snapshot.
+        in_text = list(dict.fromkeys(_STAMP_RE.findall(text)))
+        in_status = list(dict.fromkeys(_STAMP_RE.findall(status_text)))
+        locked = bool(_LOCKED_RE.search(low))
+        unlocked = bool(_UNLOCKED_RE.search(low)) and not locked
+        cands = in_status or in_text
+        if unlocked and len(cands) == 1:
+            stamp = cands[0]
+            in_dom = stamp in text
+            _put_verified(memory, "selected_stamp_fact", stamp, durability="durable",
+                          channel="dom_text" if in_dom else "dom_status", step=step,
+                          exact_text=stamp)
+            memory["selected_stamp"] = stamp
+            uh = memory.get("unverified_hypotheses")
+            if isinstance(uh, list):
+                uh[:] = [x for x in uh if not (isinstance(x, dict) and x.get("value") == stamp)]
+            elif isinstance(uh, dict):
+                for key, entry in list(uh.items()):
+                    if isinstance(entry, dict) and entry.get("value") == stamp:
+                        del uh[key]
+        else:
+            for stamp in in_text:
+                _put_unverified(memory, f"stamp_seen_{stamp}", stamp, step=step, exact_text=stamp)
 
-    # [Bước TODO 3.3] — Nhóm phép thử D: Khi `events["alert_appeared"]` / `events["form_rebuilt"]` bật
-    # (hoặc có `alerts` / `aria_invalid` trên biểu mẫu), hạ trạng thái sẵn sàng của biểu mẫu sang
-    # `status="needs_reverify"` mà vẫn giữ nguyên các sự thật bền (`durable`) từ các phòng trước.
-    _ = (re, text, refs, alerts, statuses, step, events, _put_unverified, _put_verified)
+    # 3.3 — Form bị dựng lại / báo lỗi → hạ trạng thái form (ephemeral); dữ kiện durable giữ nguyên.
+    aria_bad = any(isinstance(r, dict) and r.get("aria_invalid") for r in refs)
+    dirty = events["form_rebuilt"] or aria_bad or (events["alert_appeared"] and is_form_page and bool(alerts))
+    if dirty:
+        _put_verified(memory, "form_state", "form_filled", durability="ephemeral",
+                      channel="runtime", step=step, status="needs_reverify")
+        memory["_form_dirty"] = True
+    elif is_form_page:
+        memory["_form_dirty"] = False
     return memory
