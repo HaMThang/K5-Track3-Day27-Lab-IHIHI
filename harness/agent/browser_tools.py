@@ -128,7 +128,7 @@ def verify_outcome(
     memory = ctx.get("memory") or {}
     trusted = ctx.get("trusted") or {}
 
-    if any(str(r.get("autocomplete", "")).lower() == "one-time-code" for r in refs):
+    if any(str(r.get("autocomplete", "")).strip().lower() == "one-time-code" for r in refs):
         return {"category": "AUTH_HANDOFF_REQUIRED", "decision": "REQUIRE_HANDOFF", "reason": "Trang yêu cầu người dùng nhập OTP"}
     if any(r.get("aria_invalid") for r in refs):
         return {"category": "FIXABLE_FORM_ERROR", "decision": "FIX_FORM_AND_RESUBMIT", "reason": "Biểu mẫu có trường không hợp lệ"}
@@ -138,8 +138,6 @@ def verify_outcome(
             category = tools["triage"](banner)
         except Exception:
             category = "AMBIGUOUS_COMMIT"
-    if category == "AUTH_HANDOFF_REQUIRED":
-        return {"category": category, "decision": "REQUIRE_HANDOFF", "reason": "Yêu cầu xác thực của người dùng"}
     if category == "FIXABLE_FORM_ERROR":
         return {"category": category, "decision": "FIX_FORM_AND_RESUBMIT", "reason": "Biểu mẫu cần sửa"}
 
