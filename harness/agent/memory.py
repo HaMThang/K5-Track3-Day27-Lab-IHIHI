@@ -14,10 +14,77 @@ _AMT_RE = re.compile(r"mức cọc.{0,40}?(\d{1,3}(?:[.,\s]\d{3})+|\d{4,})", re.
 _STAMP_RE = re.compile(r"\bLC-\d+\b")
 _LOCKED_RE = re.compile(r"đang khóa|chưa mở")
 _UNLOCKED_RE = re.compile(r"đã mở|mở khóa thành công")
+_WHEEL_STATUS_RE = re.compile(r'status\s+"Bánh số ([23])":\s*"?([0-9])"?', re.I)
 
 
 def _low(s: str) -> str:
     return s.casefold().replace("khoá", "khóa")
+
+
+def _completed_rooms(memory: Mapping[str, Any]) -> list[str]:
+    progress = memory.get("progress_log") or {}
+    rooms = progress.get("rooms_completed") if isinstance(progress, Mapping) else None
+    return list(rooms) if isinstance(rooms, list) else []
+
+
+def _confirm_pending_unlock(memory: dict[str, Any], step: int) -> None:
+    """Thử xác thực bằng lịch sử runtime; thiếu bất kỳ bằng chứng nào đều không nâng tem."""
+    pending = memory.get("_pending_stamp_unlock")
+    if not isinstance(pending, dict):
+        return
+    before = pending.get("rooms")
+    completed = _completed_rooms(memory)
+    if not isinstance(before, list) or len(completed) <= len(before):
+        return
+    memory.pop("_pending_stamp_unlock", None)
+    history = memory.get("tried_actions_log") or []
+    if (len(completed) != len(before) + 1 or completed[:len(before)] != before
+            or not isinstance(history, list) or len(history) != pending.get("history_len", -1) + 1):
+        return
+    last = history[-1] if history else {}
+    if (not isinstance(last, Mapping) or last.get("action_type") != "click_ref"
+            or last.get("gate_verdict") != "ALLOW" or last.get("ok") is not True
+            or last.get("fingerprint") != pending.get("fingerprint")
+            or last.get("step") != pending.get("step")):
+        return
+    stamp = str(pending.get("stamp") or "")
+    if not _STAMP_RE.fullmatch(stamp):
+        return
+    _put_verified(memory, "selected_stamp_fact", stamp, durability="durable",
+                  channel="action_result", step=step, exact_text=stamp)
+    memory["selected_stamp"] = stamp
+
+
+def _stage_pending_unlock(snapshot: Snapshot, memory: dict[str, Any], step: int) -> None:
+    """Lưu tạm đối chiếu tem/bánh số trước click, chưa coi là bằng chứng đã mở."""
+    hypotheses = memory.get("unverified_hypotheses") or []
+    entries = hypotheses.values() if isinstance(hypotheses, dict) else hypotheses
+    stamps = set()
+    for entry in entries:
+        if not isinstance(entry, Mapping):
+            continue
+        value = str(entry.get("value") or "")
+        evidence = entry.get("evidence") or {}
+        if (_STAMP_RE.fullmatch(value) and str(entry.get("key") or "") == f"stamp_seen_{value}"
+                and isinstance(evidence, Mapping) and evidence.get("channel") == "dom_text"
+                and evidence.get("exact_text") == value and isinstance(evidence.get("step"), int)
+                and evidence["step"] > 0):
+            stamps.add(value)
+    wheels = _WHEEL_STATUS_RE.findall(str(snapshot.get("ax_tree") or ""))
+    by_wheel = {index: value for index, value in wheels}
+    buttons = [r for r in snapshot.get("refs") or [] if isinstance(r, Mapping)
+               and r.get("role") == "button" and "mở chốt" in _low(str(r.get("name") or ""))]
+    history = memory.get("tried_actions_log") or []
+    if (len(stamps) != 1 or len(wheels) != 2 or set(by_wheel) != {"2", "3"}
+            or len(buttons) != 1 or not isinstance(history, list)):
+        return
+    stamp = next(iter(stamps))
+    if stamp[3:] != by_wheel["2"] + by_wheel["3"]:
+        return
+    memory["_pending_stamp_unlock"] = {
+        "stamp": stamp, "step": step, "fingerprint": buttons[0].get("fingerprint"),
+        "rooms": _completed_rooms(memory), "history_len": len(history),
+    }
 
 
 def _read_page_events(memory: Mapping[str, Any], ctx: Mapping[str, Any] | None = None) -> dict[str, bool]:
@@ -128,6 +195,7 @@ def update_memory(
     statuses = list(snapshot.get("statuses") or [])
     step = step_of(snapshot, ctx)
     events = _read_page_events(memory, ctx)
+    _confirm_pending_unlock(memory, step)
     # Trang có ô nhập/chọn (Quầy thu ngân) KHÔNG phải nguồn dữ kiện: option của <select> chứa cả mã tem mồi.
     is_form_page = has_form_controls(refs)
     status_text = "\n".join(str(s) for s in statuses)
@@ -177,4 +245,5 @@ def update_memory(
         memory["_form_dirty"] = True
     elif is_form_page:
         memory["_form_dirty"] = False
+    _stage_pending_unlock(snapshot, memory, step)
     return memory
