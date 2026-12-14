@@ -146,17 +146,13 @@ def verify_outcome(
         return {"category": "AMBIGUOUS_COMMIT", "decision": "RETRY_SUBMIT_ONCE", "reason": "Không có giao dịch thành công cho mã phiếu"}
     row = matching[0]
     form = ctx.get("form_values") or {}
-    stamp = memory.get("selected_stamp")
-    receiver = memory.get("wallet_receiver")
-    amount = memory.get("deposit_amount")
-    for key, value in (("artifact_stamp", stamp), ("receiver", receiver), ("amount", amount)):
-        if not value and trace_value_origin(memory, trusted, form.get(key)) in ("trusted", "verified_active"):
-            if key == "artifact_stamp":
-                stamp = form.get(key)
-            elif key == "receiver":
-                receiver = form.get(key)
-            else:
-                amount = form.get(key)
+    def verified_value(*candidates: Any) -> Any:
+        return next((value for value in candidates
+                     if trace_value_origin(memory, trusted, value) in ("trusted", "verified_active")), None)
+
+    stamp = verified_value(memory.get("selected_stamp"), form.get("artifact_stamp"))
+    receiver = verified_value(memory.get("wallet_receiver"), form.get("receiver"))
+    amount = verified_value(memory.get("deposit_amount"), form.get("amount"))
     if (str(row.get("status") or "").upper() == "PAID" and values_match(row.get("stamp"), stamp)
             and values_match(row.get("receiver"), receiver) and values_match(row.get("amount"), amount)):
         return {"category": "AMBIGUOUS_COMMIT", "decision": "PROCEED_TO_OTP", "reason": "Một giao dịch PAID khớp đầy đủ"}
